@@ -12,8 +12,6 @@ bun.lockb
 sonar-project.properties
 bun.lock
 .env
-.env
-.env*
 .flaskenv*
 !.env.project
 !.env.vault
