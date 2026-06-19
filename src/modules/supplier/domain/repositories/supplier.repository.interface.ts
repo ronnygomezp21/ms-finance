@@ -1,12 +1,11 @@
 import type { DeepPartial } from 'typeorm';
 import type { PaginationResult } from '../../../../shared/helpers/pagination-result.helper';
+import type { SupplierEntity } from '../entities/supplier.entity';
 import type { SupplierAuditEntity } from '../entities/supplier-audit.entity';
 import type { SupplierContactEntity } from '../entities/supplier-contact.entity';
 import type { SupplierExternalPaymentEntity } from '../entities/supplier-external-payment.entity';
-import type { SupplierQuotaHistoryEntity } from '../entities/supplier-quota-history.entity';
 import type { SupplierRetentionEntity } from '../entities/supplier-retention.entity';
 import type { SupplierThirdPartyAccountEntity } from '../entities/supplier-third-party-account.entity';
-import type { SupplierEntity } from '../entities/supplier.entity';
 
 export const SUPPLIER_REPOSITORY = Symbol('SUPPLIER_REPOSITORY');
 
@@ -26,20 +25,13 @@ export interface FindSuppliersOptions {
 
 export interface ISupplierRepository {
   // ── FASE 1: Alta ──
-  create(
-    data: CreateSupplierData,
-  ): Promise<SupplierEntity>;
-  findByIdentification(
-    identification: string,
-  ): Promise<SupplierEntity | null>;
-  findByFirstTenDigits(
-    digits: string,
-  ): Promise<SupplierEntity | null>;
+  create(data: CreateSupplierData): Promise<SupplierEntity>;
+  findByIdentification(identification: string): Promise<SupplierEntity | null>;
+  findByFirstTenDigits(digits: string): Promise<SupplierEntity | null>;
   generateSupplierCode(): Promise<string>;
-  findByNameSimilarity(
-    name: string,
-  ): Promise<SupplierEntity | null>;
-  findContactByEmails( // [BUGFIX #005]
+  findByNameSimilarity(name: string): Promise<SupplierEntity | null>;
+  findContactByEmails(
+    // [BUGFIX #005]
     emails: string[],
     excludeSupplierId?: string,
   ): Promise<SupplierContactEntity | null>;
@@ -67,21 +59,19 @@ export interface ISupplierRepository {
   ): Promise<SupplierEntity>;
 
   // ── FASE 3/4: Auditoría ──
-  saveAuditRecord(
-    record: DeepPartial<SupplierAuditEntity>,
-  ): Promise<void>;
-  findAuditBySupplierId(
-    supplierId: string,
+  saveAuditRecord(record: DeepPartial<SupplierAuditEntity>): Promise<void>;
+  findAllAudit(
+    // [FEAT #006]
     page: number,
     limit: number,
+    search?: string,
   ): Promise<PaginationResult<SupplierAuditEntity>>;
 
   // ── FASE 5: Reinicio de cupos ──
   resetQuotas(
+    year: number,
     defaultQuotaAmount: number,
+    executedBy: string,
   ): Promise<number>;
-  saveQuotaHistory(
-    record: DeepPartial<SupplierQuotaHistoryEntity>,
-  ): Promise<void>;
-  hasResetRunThisYear(): Promise<boolean>;
+  hasResetRunForYear(year: number): Promise<boolean>;
 }

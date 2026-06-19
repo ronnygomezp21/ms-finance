@@ -21,36 +21,86 @@ import type { FastifyRequest } from 'fastify';
 import { MESSAGES } from '../../../../shared/constants/messages';
 import { CreateSupplierCommand } from '../../application/commands/create-supplier/create-supplier.command';
 import { CreateSupplierDto } from '../../application/commands/create-supplier/create-supplier.dto';
+import { ResetQuotaCommand } from '../../application/commands/reset-quota/reset-quota.command';
+import { ResetQuotaDto } from '../../application/commands/reset-quota/reset-quota.dto';
+import { ToggleSupplierStatusCommand } from '../../application/commands/toggle-supplier-status/toggle-supplier-status.command';
+import { ToggleSupplierStatusDto } from '../../application/commands/toggle-supplier-status/toggle-supplier-status.dto';
+import { UpdateSupplierCommand } from '../../application/commands/update-supplier/update-supplier.command';
+import { UpdateSupplierDto } from '../../application/commands/update-supplier/update-supplier.dto';
 import { FindAllSuppliersQuery } from '../../application/queries/find-all-suppliers/find-all-suppliers.query';
 import { FindSupplierByIdQuery } from '../../application/queries/find-supplier-by-id/find-supplier-by-id.query';
-import { UpdateSupplierDto } from '../../application/commands/update-supplier/update-supplier.dto';
-import { UpdateSupplierCommand } from '../../application/commands/update-supplier/update-supplier.command';
-import { ToggleSupplierStatusDto } from '../../application/commands/toggle-supplier-status/toggle-supplier-status.dto';
-import { ToggleSupplierStatusCommand } from '../../application/commands/toggle-supplier-status/toggle-supplier-status.command';
+import { GetSupplierAuditQuery } from '../../application/queries/get-supplier-audit/get-supplier-audit.query';
 
 @Controller('supplier')
 export class SupplierController {
   constructor(
     private readonly commandBus: CommandBus,
     private readonly queryBus: QueryBus,
-  ) { }
+  ) {}
 
   // ── FASE 1: Alta ──
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  async create(
-    @Body() dto: CreateSupplierDto,
-    @Req() req: FastifyRequest,
-  ) {
+  async create(@Body() dto: CreateSupplierDto, @Req() req: FastifyRequest) {
     const userId = req.headers['x-info-user'] as string;
     if (!userId) {
       throw new UnauthorizedException(MESSAGES.ERR_401);
     }
 
-    return this.commandBus.execute(
-      new CreateSupplierCommand(dto, userId),
+    return this.commandBus.execute(new CreateSupplierCommand(dto, userId));
+  }
+
+  // ── FASE 4: Auditoría ── [FEAT #006]
+
+  @Get('audit')
+  async findAllAudit(
+    @Query('page') pageRaw: string,
+    @Query('limit') limitRaw: string,
+    @Query('search') search?: string,
+    @Req() req?: FastifyRequest,
+  ) {
+    const userId = req?.headers['x-info-user'] as string;
+    if (!userId) {
+      throw new UnauthorizedException(MESSAGES.ERR_401);
+    }
+
+    // Validar page (obligatorio)
+    if (!pageRaw || pageRaw.trim() === '') {
+      throw new BadRequestException(MESSAGES.PAGE_REQUIRED);
+    }
+    const page = Number(pageRaw);
+    if (!Number.isInteger(page) || page < 1) {
+      throw new BadRequestException(MESSAGES.PAGE_REQUIRED);
+    }
+
+    // Validar limit (obligatorio)
+    if (!limitRaw || limitRaw.trim() === '') {
+      throw new BadRequestException(MESSAGES.LIMIT_REQUIRED);
+    }
+    const limit = Number(limitRaw);
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw new BadRequestException(MESSAGES.LIMIT_REQUIRED);
+    }
+
+    const safeLimit = Math.min(limit, 100);
+
+    return this.queryBus.execute(
+      new GetSupplierAuditQuery(page, safeLimit, search),
     );
+  }
+
+  // ── FASE 5: Reinicio de cupos ── [FEAT #008]
+
+  @Post('reset-quota')
+  @HttpCode(HttpStatus.CREATED)
+  async resetQuota(@Body() dto: ResetQuotaDto, @Req() req: FastifyRequest) {
+    const userId = req.headers['x-info-user'] as string;
+    if (!userId) {
+      throw new UnauthorizedException(MESSAGES.ERR_401);
+    }
+
+    return this.commandBus.execute(new ResetQuotaCommand(dto.year, userId));
   }
 
   // ── FASE 2: Consulta ──
@@ -120,9 +170,7 @@ export class SupplierController {
       throw new UnauthorizedException(MESSAGES.ERR_401);
     }
 
-    return this.commandBus.execute(
-      new UpdateSupplierCommand(id, dto, userId),
-    );
+    return this.commandBus.execute(new UpdateSupplierCommand(id, dto, userId));
   }
 
   @Patch(':id/status')

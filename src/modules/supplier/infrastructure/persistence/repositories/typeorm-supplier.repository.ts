@@ -1,16 +1,16 @@
 // [AI-GENERATED | skill: ms-feature-skill | spec: tasks/ms-finance/feat-001-alta-proveedor.md
 //  | ticket: #001 #003 | model: claude-opus-4-6]
-import { Injectable, NotImplementedException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, type DeepPartial, type Repository } from 'typeorm';
 import { PaginationResult } from '../../../../../shared/helpers/pagination-result.helper';
+import { SupplierEntity } from '../../../domain/entities/supplier.entity';
 import { SupplierAuditEntity } from '../../../domain/entities/supplier-audit.entity';
 import { SupplierContactEntity } from '../../../domain/entities/supplier-contact.entity';
 import { SupplierExternalPaymentEntity } from '../../../domain/entities/supplier-external-payment.entity';
-import type { SupplierQuotaHistoryEntity } from '../../../domain/entities/supplier-quota-history.entity';
+import { SupplierQuotaHistoryEntity } from '../../../domain/entities/supplier-quota-history.entity';
 import { SupplierRetentionEntity } from '../../../domain/entities/supplier-retention.entity';
 import { SupplierThirdPartyAccountEntity } from '../../../domain/entities/supplier-third-party-account.entity';
-import { SupplierEntity } from '../../../domain/entities/supplier.entity';
 import type {
   CreateSupplierData,
   FindSuppliersOptions,
@@ -23,12 +23,18 @@ export class TypeOrmSupplierRepository implements ISupplierRepository {
     @InjectRepository(SupplierEntity)
     readonly repo: Repository<SupplierEntity>,
     private readonly dataSource: DataSource,
-  ) { }
+  ) {}
 
   // ── FASE 1: Alta ──
 
   async create(data: CreateSupplierData): Promise<SupplierEntity> {
-    const { contacts, thirdPartyAccounts, externalPayments, retentions, ...supplierData } = data;
+    const {
+      contacts,
+      thirdPartyAccounts,
+      externalPayments,
+      retentions,
+      ...supplierData
+    } = data;
 
     return this.dataSource.transaction(async (manager) => {
       // 1. Crear y guardar proveedor
@@ -82,9 +88,7 @@ export class TypeOrmSupplierRepository implements ISupplierRepository {
     return this.repo.findOne({ where: { identification } });
   }
 
-  async findByFirstTenDigits(
-    digits: string,
-  ): Promise<SupplierEntity | null> {
+  async findByFirstTenDigits(digits: string): Promise<SupplierEntity | null> {
     return this.repo
       .createQueryBuilder('s')
       .where('LEFT(s.identification, 10) = :digits', { digits })
@@ -109,9 +113,7 @@ export class TypeOrmSupplierRepository implements ISupplierRepository {
     return `PROV-${nextNumber.toString().padStart(4, '0')}`;
   }
 
-  async findByNameSimilarity(
-    name: string,
-  ): Promise<SupplierEntity | null> {
+  async findByNameSimilarity(name: string): Promise<SupplierEntity | null> {
     // Intenta pg_trgm (similarity > 0.8). Si la extensión no existe,
     // hace fallback a coincidencia exacta UPPER para no bloquear el MS.
     try {
@@ -139,10 +141,13 @@ export class TypeOrmSupplierRepository implements ISupplierRepository {
   ): Promise<SupplierContactEntity | null> {
     if (!emails.length) return null;
     const contactRepo = this.dataSource.getRepository(SupplierContactEntity);
-    const qb = contactRepo.createQueryBuilder('contact')
+    const qb = contactRepo
+      .createQueryBuilder('contact')
       .where('contact.email1 IN (:...emails)', { emails });
     if (excludeSupplierId) {
-      qb.andWhere('contact.supplierId != :excludeSupplierId', { excludeSupplierId });
+      qb.andWhere('contact.supplierId != :excludeSupplierId', {
+        excludeSupplierId,
+      });
     }
     return qb.getOne();
   }
@@ -172,9 +177,7 @@ export class TypeOrmSupplierRepository implements ISupplierRepository {
       );
     }
 
-    qb.orderBy('s.createdAt', 'DESC')
-      .skip(skip)
-      .take(limit);
+    qb.orderBy('s.createdAt', 'DESC').skip(skip).take(limit);
 
     const [records, total] = await qb.getManyAndCount();
 
@@ -192,7 +195,9 @@ export class TypeOrmSupplierRepository implements ISupplierRepository {
 
     // Cargar relaciones por separado (no hay OneToMany en la entidad)
     const contactRepo = this.dataSource.getRepository(SupplierContactEntity);
-    const tpRepo = this.dataSource.getRepository(SupplierThirdPartyAccountEntity);
+    const tpRepo = this.dataSource.getRepository(
+      SupplierThirdPartyAccountEntity,
+    );
     const epRepo = this.dataSource.getRepository(SupplierExternalPaymentEntity);
     const retRepo = this.dataSource.getRepository(SupplierRetentionEntity);
 
@@ -311,26 +316,92 @@ export class TypeOrmSupplierRepository implements ISupplierRepository {
     await auditRepo.save(auditRepo.create(record));
   }
 
-  async findAuditBySupplierId(
-    _supplierId: string,
-    _page: number,
-    _limit: number,
+  // [FEAT #006] Consulta paginada de todos los registros de auditoría
+  async findAllAudit(
+    page: number,
+    limit: number,
+    search?: string,
   ): Promise<PaginationResult<SupplierAuditEntity>> {
-    throw new NotImplementedException('Implementar en FASE 4 — /feature #004');
+    const skip = (page - 1) * limit;
+    const auditRepo = this.dataSource.getRepository(SupplierAuditEntity);
+
+    const qb = auditRepo.createQueryBuilder('audit');
+
+    if (search) {
+      qb.andWhere(
+        '(audit.fieldChanged ILIKE :search OR audit.previousValue ILIKE :search OR audit.newValue ILIKE :search OR audit.modifiedBy ILIKE :search)',
+        { search: `%${search}%` },
+      );
+    }
+
+    qb.orderBy('audit.modifiedAt', 'DESC').skip(skip).take(limit);
+
+    const [records, total] = await qb.getManyAndCount();
+
+    return {
+      records,
+      total,
+      page,
+      totalPages: Math.ceil(total / limit),
+    };
   }
 
-  // ── FASE 5 ──
-  async resetQuotas(_defaultQuotaAmount: number): Promise<number> {
-    throw new NotImplementedException('Implementar en FASE 5 — /feature #005');
+  // ── FASE 5: Reinicio de cupos ──
+
+  async hasResetRunForYear(year: number): Promise<boolean> {
+    const quotaHistoryRepo = this.dataSource.getRepository(
+      SupplierQuotaHistoryEntity,
+    );
+    const count = await quotaHistoryRepo.count({ where: { year } });
+    return count > 0;
   }
 
-  async saveQuotaHistory(
-    _record: DeepPartial<SupplierQuotaHistoryEntity>,
-  ): Promise<void> {
-    throw new NotImplementedException('Implementar en FASE 5 — /feature #005');
-  }
+  async resetQuotas(
+    year: number,
+    defaultQuotaAmount: number,
+    executedBy: string,
+  ): Promise<number> {
+    return this.dataSource.transaction(async (manager) => {
+      const supplierRepo = manager.getRepository(SupplierEntity);
+      const quotaHistoryRepo = manager.getRepository(
+        SupplierQuotaHistoryEntity,
+      );
 
-  async hasResetRunThisYear(): Promise<boolean> {
-    throw new NotImplementedException('Implementar en FASE 5 — /feature #005');
+      // 1. Obtener todos los proveedores OCASIONALES
+      const occasionalSuppliers = await supplierRepo
+        .createQueryBuilder('s')
+        .where("s.frequency->>'name' = :freq", { freq: 'Ocasional' })
+        .getMany();
+
+      if (occasionalSuppliers.length === 0) {
+        return 0;
+      }
+
+      // 2. Snapshot: guardar estado actual antes del reset
+      const snapshots = occasionalSuppliers.map((s) =>
+        quotaHistoryRepo.create({
+          supplierId: s.id,
+          year,
+          quotaAssigned: s.quotaAssigned,
+          totalBilled: s.totalBilled,
+          executedBy,
+        }),
+      );
+      await quotaHistoryRepo.save(snapshots);
+
+      // 3. UPDATE masivo: reset cupo + encerar facturación
+      const result = await supplierRepo
+        .createQueryBuilder()
+        .update(SupplierEntity)
+        .set({
+          quotaAssigned: defaultQuotaAmount,
+          totalBilled: 0,
+          quotaBalance: defaultQuotaAmount,
+        })
+        .where("frequency->>'name' = :freq", { freq: 'Ocasional' })
+        .execute();
+
+      return result.affected ?? 0;
+    });
   }
 }
